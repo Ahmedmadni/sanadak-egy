@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   CheckCircle2,
@@ -89,6 +89,8 @@ export function StoreCartCheckout({
   const storageKey = `sanadak-store-cart:${tenantId}`;
   const [cart, setCart] = useState<CartLine[]>([]);
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const restoredKey = useRef<string | null>(null);
+  const [cartPersistenceUnavailable, setCartPersistenceUnavailable] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
@@ -110,22 +112,39 @@ export function StoreCartCheckout({
   }, [selectedItem]);
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]") as unknown;
-      setCart(restoreCart(saved, items));
-    } catch {
-      localStorage.removeItem(storageKey);
-    } finally {
-      setHydratedKey(storageKey);
+    // Catalog refreshes revalidate the live cart, not an older stored copy.
+    if (restoredKey.current === storageKey) {
+      setCart((current) => restoreCart(current, items));
+      return;
     }
+    restoredKey.current = storageKey;
+    let saved: unknown = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+    } catch {
+      setCartPersistenceUnavailable(true);
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        // Storage can be unavailable or disabled. Checkout remains in memory.
+      }
+    }
+    setCart(restoreCart(saved, items));
+    setHydratedKey(storageKey);
   }, [items, storageKey]);
 
   useEffect(() => {
     if (hydratedKey !== storageKey) return;
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify(cart.map(({ id, qty, variant }) => ({ id, qty, variant }))),
-    );
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify(cart.map(({ id, qty, variant }) => ({ id, qty, variant }))),
+      );
+      setCartPersistenceUnavailable(false);
+    } catch {
+      // Quota or access errors must not crash the storefront or block checkout.
+      setCartPersistenceUnavailable(true);
+    }
   }, [cart, hydratedKey, storageKey]);
 
   const itemCount = cart.reduce((sum, line) => sum + line.qty, 0);
@@ -462,6 +481,13 @@ export function StoreCartCheckout({
               </SheetHeader>
 
               <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-5 py-5 sm:px-6">
+                {cartPersistenceUnavailable && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {arabic
+                      ? "تعذر حفظ السلة في المتصفح. يمكنك إتمام الطلب في هذه الصفحة."
+                      : "Your cart could not be saved in this browser. You can still complete your order on this page."}
+                  </p>
+                )}
                 {cart.length === 0 ? (
                   <div className="grid place-items-center py-16 text-center">
                     <PackageOpen className="h-10 w-10 text-muted-foreground" />

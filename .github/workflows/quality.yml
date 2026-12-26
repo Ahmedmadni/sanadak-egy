@@ -59,3 +59,33 @@ jobs:
 
       - name: Production build
         run: bun run build
+
+  checkout-storage-browser:
+    name: Storefront checkout under cart storage faults
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Install Chromium
+        run: |
+          python -m pip install --break-system-packages playwright==1.56.0
+          python -m playwright install --with-deps chromium
+      - name: Actual storefront checkout with synthetic local responses
+        env:
+          VITE_SUPABASE_URL: http://127.0.0.1:4174/test-supabase
+          VITE_SUPABASE_PUBLISHABLE_KEY: synthetic-public-key
+          VITE_SANADAK_STOREFRONT_VIEWS_REQUIRED: "true"
+          SANADAK_BASE_URL: http://127.0.0.1:4174
+        run: |
+          bun run dev --host 127.0.0.1 --port 4174 > /tmp/sanadak-vite.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python scripts/browser_cart_storage.py
+      - name: Print server logs on failure
+        if: failure()
+        run: tail -n 100 /tmp/sanadak-vite.log || true
