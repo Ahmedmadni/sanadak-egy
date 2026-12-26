@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from "react";
 
+import { emptyCustomer, getCustomerSessionStorage, persistCheckoutCustomer, purgeLegacyCustomer, restoreCheckoutCustomer, type Customer } from "./customer-browser-state";
+
 type Lang = "ar" | "en";
 
 export type CartItem = {
@@ -22,7 +24,7 @@ export type Booking = {
   guests?: number;
 };
 
-export type Customer = { name: string; phone: string; address: string };
+export type { Customer } from "./customer-browser-state";
 
 type Ctx = {
   lang: Lang;
@@ -344,11 +346,14 @@ export function SanadakProvider({ children }: { children: ReactNode }) {
   const [cartOpen, setCartOpen] = useState(false);
   const [merchantOpen, setMerchantOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const [customer, setCustomerState] = useState<Customer>({ name: "", phone: "", address: "" });
+  const [customer, setCustomerState] = useState<Customer>(emptyCustomer);
   const [sound, setSoundState] = useState(true);
   const [theme, setThemeState] = useState<"light" | "dark">("light");
+  const [storageReady, setStorageReady] = useState(false);
 
   useEffect(() => {
+    purgeLegacyCustomer(localStorage);
+    setCustomerState(restoreCheckoutCustomer(getCustomerSessionStorage()));
     const s = localStorage.getItem("sanadak");
     if (s) {
       try {
@@ -356,7 +361,6 @@ export function SanadakProvider({ children }: { children: ReactNode }) {
         if (p.lang) setLangState(p.lang);
         if (p.cart) setCart(p.cart);
         if (p.bookings) setBookings(p.bookings);
-        if (p.customer) setCustomerState(p.customer);
         if (typeof p.sound === "boolean") setSoundState(p.sound);
       } catch {
         // Ignore malformed legacy localStorage state and keep safe defaults.
@@ -368,11 +372,13 @@ export function SanadakProvider({ children }: { children: ReactNode }) {
     } else if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches) {
       setThemeState("dark");
     }
+    setStorageReady(true);
   }, []);
 
   useEffect(() => {
     const clearPrivate = () => {
-      setCustomerState({ name: "", phone: "", address: "" });
+      setCustomerState(emptyCustomer());
+      persistCheckoutCustomer(getCustomerSessionStorage(), emptyCustomer());
       setCart([]);
       setBookings([]);
       setCartOpen(false);
@@ -384,16 +390,23 @@ export function SanadakProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("sanadak", JSON.stringify({ lang, cart, bookings, customer, sound }));
+    if (!storageReady) return;
+    localStorage.setItem("sanadak", JSON.stringify({ lang, cart, bookings, sound }));
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     localStorage.setItem("sanadak_sound", sound ? "1" : "0");
-  }, [lang, cart, bookings, customer, sound]);
+  }, [lang, cart, bookings, sound, storageReady]);
 
   useEffect(() => {
+    if (!storageReady) return;
+    persistCheckoutCustomer(getCustomerSessionStorage(), customer);
+  }, [customer, storageReady]);
+
+  useEffect(() => {
+    if (!storageReady) return;
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem("sanadak_theme", theme);
-  }, [theme]);
+  }, [theme, storageReady]);
 
   const value = useMemo<Ctx>(() => ({
     lang,
